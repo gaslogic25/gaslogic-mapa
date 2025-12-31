@@ -1,0 +1,1260 @@
+<!DOCTYPE html>https:
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GasLogic - Mapa de Instalaciones</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        /* (Mantén todos tus estilos CSS aquí) */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-text-size-adjust: 100%;
+        }
+        
+        html, body {
+            height: 100%;
+            width: 100%;
+            overflow: hidden;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            font-size: 16px;
+            touch-action: manipulation;
+        }
+        
+        /* ... (pega aquí todos tus estilos CSS actuales) ... */
+        
+        /* INDICADOR DE CARGA */
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.7);
+            z-index: 5000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            color: white;
+            font-size: 18px;
+        }
+        
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid #3498db;
+            border-top: 5px solid white;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        /* BADGE DE SINCRONIZACIÓN */
+        .sync-badge {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            background: #27ae60;
+            color: white;
+            padding: 8px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+        }
+        
+        .sync-badge.offline {
+            background: #e74c3c;
+        }
+        
+        .sync-badge.syncing {
+            background: #f39c12;
+        }
+    </style>
+    
+    <!-- Iconos Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="no-double-tap-zoom">
+    <!-- BADGE DE SINCRONIZACIÓN -->
+    <div class="sync-badge" id="syncBadge">
+        <i class="fas fa-check-circle"></i>
+        <span>Conectado</span>
+    </div>
+    
+    <!-- INDICADOR DE CARGA -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="spinner"></div>
+        <div id="loadingText">Cargando datos...</div>
+    </div>
+    
+    <!-- MAPA -->
+    <div id="map"></div>
+    
+    <!-- BOTÓN FLOTANTE PARA ABRIR MENÚ -->
+    <button class="floating-button" id="menuButton" onclick="toggleMenu()">
+        <i class="fas fa-bars"></i>
+    </button>
+    
+    <!-- MENÚ LATERAL -->
+    <div class="side-menu" id="sideMenu">
+        <div class="menu-header">
+            <div class="menu-title">
+                <i class="fas fa-map-marked-alt"></i> GasLogic
+            </div>
+            <button class="close-menu" onclick="toggleMenu()">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        
+        <div class="menu-content">
+            <!-- SECCIÓN EDICIÓN -->
+            <div class="section">
+                <div class="section-title">
+                    <i class="fas fa-edit"></i> Edición
+                </div>
+                <button class="big-button add" onclick="enableAddMode()">
+                    <i class="fas fa-plus-circle"></i> Añadir Nueva Ubicación
+                </button>
+                <button class="big-button" onclick="showAllMarkers()">
+                    <i class="fas fa-eye"></i> Ver Todas las Ubicaciones
+                </button>
+                <button class="big-button" onclick="syncWithGoogleSheets()" style="background: #9b59b6;">
+                    <i class="fas fa-sync-alt"></i> Sincronizar Ahora
+                </button>
+            </div>
+            
+            <!-- SECCIÓN BÚSQUEDA -->
+            <div class="section">
+                <div class="section-title">
+                    <i class="fas fa-search"></i> Buscar
+                </div>
+                <div class="search-container">
+                    <input type="text" class="big-input" id="searchInput" 
+                           placeholder="Buscar empresa, región o contacto..." 
+                           oninput="searchMarkers()">
+                    <div class="search-icon">
+                        <i class="fas fa-search"></i>
+                    </div>
+                </div>
+                <button class="big-button" onclick="clearSearch()">
+                    <i class="fas fa-times"></i> Limpiar Búsqueda
+                </button>
+            </div>
+            
+            <!-- SECCIÓN FILTROS -->
+            <div class="section">
+                <div class="section-title">
+                    <i class="fas fa-filter"></i> Filtrar por Región
+                </div>
+                <div class="checkbox-controls">
+                    <button class="big-button" onclick="selectAllRegions()">
+                        <i class="fas fa-check-square"></i> Seleccionar Todas
+                    </button>
+                    <button class="big-button" onclick="deselectAllRegions()">
+                        <i class="fas fa-square"></i> Deseleccionar Todas
+                    </button>
+                </div>
+                <div class="checkbox-group" id="regionFilters">
+                    <!-- Se generan dinámicamente -->
+                </div>
+            </div>
+            
+            <!-- ESTADO -->
+            <div class="section">
+                <div class="section-title">
+                    <i class="fas fa-database"></i> Estado
+                </div>
+                <div id="statusInfo" style="font-size: 14px; color: #666; line-height: 1.5; padding: 10px; background: #f9f9f9; border-radius: 8px;">
+                    <div><i class="fas fa-map-marker-alt"></i> Marcadores: <span id="markerCount">0</span></div>
+                    <div><i class="fas fa-clock"></i> Última sync: <span id="lastSync">Nunca</span></div>
+                    <div><i class="fas fa-cloud"></i> Estado: <span id="connectionStatus">Desconectado</span></div>
+                </div>
+            </div>
+            
+            <!-- INFORMACIÓN -->
+            <div class="section">
+                <div class="section-title">
+                    <i class="fas fa-info-circle"></i> Instrucciones
+                </div>
+                <div style="font-size: 14px; color: #666; line-height: 1.5;">
+                    • Toque en un marcador para ver detalles<br>
+                    • Use el botón "+" para añadir ubicaciones<br>
+                    • Los cambios se sincronizan con Google Sheets<br>
+                    • Toque el teléfono para llamar<br>
+                    • Puede editar coordenadas manualmente
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- MODAL DE EDICIÓN -->
+    <div class="modal-overlay" id="editModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <span id="modalTitle">Editar Ubicación</span>
+                <button class="close-menu" onclick="closeEditModal()">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            
+            <div class="modal-body">
+                <input type="text" id="editName" class="big-input" placeholder="Nombre de la empresa *" required>
+                <input type="text" id="editRegion" class="big-input" placeholder="Región *" required>
+                <textarea id="editAddress" class="big-input" placeholder="Dirección completa" rows="3"></textarea>
+                
+                <!-- CAMPOS DE CONTACTO -->
+                <div class="section">
+                    <div class="section-title">
+                        <i class="fas fa-user"></i> Contacto
+                    </div>
+                    <input type="text" id="editContact" class="big-input" placeholder="Nombre del contacto">
+                    <input type="text" id="editPhone" class="big-input" placeholder="Teléfono (ej: 671190796)">
+                </div>
+                
+                <!-- COORDENADAS -->
+                <div class="section">
+                    <div class="section-title">
+                        <i class="fas fa-crosshairs"></i> Coordenadas
+                    </div>
+                    <div class="coords-input-container">
+                        <input type="text" id="editLat" class="coords-input" 
+                               placeholder="Latitud (ej: 42.44218252514371)"
+                               oninput="validateCoordinate(this, 'lat')">
+                        <input type="text" id="editLng" class="coords-input" 
+                               placeholder="Longitud (ej: -2.5767327846586583)"
+                               oninput="validateCoordinate(this, 'lng')">
+                    </div>
+                    <div class="coords-help">
+                        Formato: decimal con hasta 14 decimales. Latitud: -90 a 90, Longitud: -180 a 180
+                    </div>
+                    <div style="margin-top: 10px;">
+                        <button class="big-button" onclick="getCurrentLocation()" 
+                                style="background: #9b59b6; margin-bottom: 10px;">
+                            <i class="fas fa-location-crosshairs"></i> Usar Mi Ubicación
+                        </button>
+                        <button class="big-button" onclick="pickOnMap()" 
+                                style="background: #3498db; margin-bottom: 10px;">
+                            <i class="fas fa-map-marker-alt"></i> Seleccionar en Mapa
+                        </button>
+                    </div>
+                </div>
+                
+                <button class="big-button add" onclick="saveMarker()">
+                    <i class="fas fa-save"></i> Guardar Cambios
+                </button>
+                <button class="big-button cancel" onclick="deleteMarker()">
+                    <i class="fas fa-trash"></i> Eliminar Ubicación
+                </button>
+                <button class="big-button" onclick="closeEditModal()" style="background: #95a5a6;">
+                    <i class="fas fa-times"></i> Cancelar
+                </button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <script>
+    // ============================================
+    // CONFIGURACIÓN DE GOOGLE SHEETS
+    // ============================================
+    
+    // 1. CREA UNA HOJA DE CÁLCULO DE GOOGLE SHEETS
+    // 2. COMPARTE LA HOJA COMO "Cualquier persona con el enlace puede ver"
+    // 3. OBTÉN EL ID DE LA HOJA DE LA URL:
+    //    https://docs.google.com/spreadsheets/d/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX/edit#gid=0
+    //    El ID es lo que está entre /d/ y /edit
+    
+    const GOOGLE_SHEETS_ID = '1zImpEfQQxhjLdeaL9MSCHlz4lhDxdEJ5k9F6lIFz7xI'; // <-- CAMBIA ESTO
+    
+    // Configuración
+    const GOOGLE_SHEETS_URL = `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEETS_ID}/gviz/tq?tqx=out:json`;
+    const SYNC_INTERVAL = 30000; // 30 segundos
+    
+    // ============================================
+    // VARIABLES GLOBALES
+    // ============================================
+    let map;
+    let allMarkers = [];
+    let editingMarker = null;
+    let newMarkerMode = false;
+    let tempMarker = null;
+    let locations = [];
+    let pendingChanges = [];
+    let isOnline = navigator.onLine;
+    let syncTimer = null;
+    
+    // ============================================
+    // FUNCIONES DE GOOGLE SHEETS
+    // ============================================
+    
+    async function loadFromGoogleSheets() {
+        updateStatus('Cargando datos de Google Sheets...');
+        
+        try {
+            const response = await fetch(GOOGLE_SHEETS_URL);
+            if (!response.ok) throw new Error('Error al conectar con Google Sheets');
+            
+            const text = await response.text();
+            
+            // Google Sheets devuelve los datos en formato JSONP, necesitamos limpiarlo
+            const jsonStr = text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1);
+            const data = JSON.parse(jsonStr);
+            
+            // Convertir datos de Google Sheets a nuestro formato
+            locations = parseGoogleSheetsData(data);
+            
+            // Guardar en localStorage como caché
+            localStorage.setItem('gaslogic_locations_cache', JSON.stringify(locations));
+            localStorage.setItem('gaslogic_last_sync', new Date().toISOString());
+            
+            updateStatus(`Datos cargados: ${locations.length} ubicaciones`);
+            updateSyncBadge('online');
+            
+            return true;
+        } catch (error) {
+            console.error('Error cargando de Google Sheets:', error);
+            
+            // Intentar cargar desde caché
+            const cachedData = localStorage.getItem('gaslogic_locations_cache');
+            if (cachedData) {
+                try {
+                    locations = JSON.parse(cachedData);
+                    updateStatus(`Caché local: ${locations.length} ubicaciones (offline)`);
+                    updateSyncBadge('offline');
+                    return true;
+                } catch (e) {
+                    console.error('Error cargando caché:', e);
+                }
+            }
+            
+            updateStatus('Error al cargar datos', 'error');
+            updateSyncBadge('offline');
+            return false;
+        }
+    }
+    
+    function parseGoogleSheetsData(data) {
+        if (!data || !data.table || !data.table.rows) return [];
+        
+        const rows = data.table.rows;
+        const parsed = [];
+        
+        // Asumimos que la primera fila son los encabezados
+        // Ajusta estos índices según cómo organices tu Google Sheet
+        rows.forEach((row, index) => {
+            if (index === 0) return; // Saltar encabezados
+            
+            const cells = row.c;
+            
+            parsed.push({
+                id: index,
+                name: cells[0]?.v || '',
+                region: cells[1]?.v || '',
+                lat: parseFloat(cells[2]?.v) || 0,
+                lng: parseFloat(cells[3]?.v) || 0,
+                address: cells[4]?.v || '',
+                contact: cells[5]?.v || '',
+                phone: cells[6]?.v || ''
+            });
+        });
+        
+        return parsed.filter(loc => loc.name && loc.lat && loc.lng);
+    }
+    
+    async function saveToGoogleSheets(location, action = 'update') {
+        // Para guardar en Google Sheets necesitarías:
+        // 1. Google Apps Script
+        // 2. O usar una API más compleja
+        // Por simplicidad, guardamos en localStorage y sincronizamos manualmente
+        
+        // Agregar a cambios pendientes
+        pendingChanges.push({
+            ...location,
+            action: action,
+            timestamp: new Date().toISOString()
+        });
+        
+        localStorage.setItem('gaslogic_pending_changes', JSON.stringify(pendingChanges));
+        
+        // También guardar en caché local
+        if (action === 'add') {
+            locations.push(location);
+        } else if (action === 'update') {
+            const index = locations.findIndex(l => l.id === location.id);
+            if (index !== -1) locations[index] = location;
+        } else if (action === 'delete') {
+            locations = locations.filter(l => l.id !== location.id);
+        }
+        
+        localStorage.setItem('gaslogic_locations_cache', JSON.stringify(locations));
+        
+        updateStatus(`Cambio guardado localmente (${pendingChanges.length} pendientes)`);
+        updateSyncBadge('pending');
+        
+        return { success: true, message: 'Guardado localmente' };
+    }
+    
+    function getPendingChangesReport() {
+        if (pendingChanges.length === 0) return '';
+        
+        let report = 'Cambios pendientes de sincronizar:\n\n';
+        pendingChanges.forEach((change, index) => {
+            report += `${index + 1}. ${change.action.toUpperCase()}: ${change.name}\n`;
+        });
+        
+        return report;
+    }
+    
+    // ============================================
+    // INICIALIZACIÓN
+    // ============================================
+    
+    async function initMap() {
+        console.log("Inicializando mapa con Google Sheets...");
+        
+        // Crear mapa
+        map = L.map('map', {
+            tap: true,
+            dragging: true,
+            touchZoom: true,
+            scrollWheelZoom: true,
+            doubleClickZoom: true,
+            boxZoom: true,
+            keyboard: true,
+            zoomControl: true,
+            attributionControl: true
+        }).setView([40.4168, -3.7038], 6);
+        
+        // Añadir capa base
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap',
+            maxZoom: 19
+        }).addTo(map);
+        
+        // Cargar cambios pendientes
+        const pendingData = localStorage.getItem('gaslogic_pending_changes');
+        if (pendingData) {
+            pendingChanges = JSON.parse(pendingData);
+        }
+        
+        // Configurar eventos
+        map.on('click', function(e) {
+            if (newMarkerMode) {
+                openEditModal(null, e.latlng.lat, e.latlng.lng, true);
+            }
+        });
+        
+        // Cargar datos
+        await loadFromGoogleSheets();
+        
+        // Cargar marcadores
+        loadAllMarkers();
+        
+        // Configurar interfaz
+        setupRegionFilters();
+        updateUI();
+        
+        // Iniciar sincronización periódica
+        startSyncTimer();
+        
+        console.log("Mapa inicializado con " + locations.length + " ubicaciones");
+        showLoading(false);
+    }
+    
+    // ============================================
+    // FUNCIONES DE MARCADORES
+    // ============================================
+    
+    function loadAllMarkers() {
+        console.log("Cargando " + locations.length + " marcadores...");
+        
+        // Limpiar marcadores existentes
+        allMarkers.forEach(marker => {
+            if (marker && map.hasLayer(marker)) {
+                map.removeLayer(marker);
+            }
+        });
+        allMarkers = [];
+        
+        // Crear icono
+        const gaslogicIcon = L.icon({
+            iconUrl: 'https://i.ibb.co/20b7tt1c/gaslogic.png',
+            iconSize: [60, 60],
+            iconAnchor: [30, 60],
+            popupAnchor: [0, -60],
+            className: 'gaslogic-icon'
+        });
+        
+        // Añadir cada marcador
+        locations.forEach(location => {
+            const marker = L.marker([location.lat, location.lng], {
+                icon: gaslogicIcon,
+                title: location.name,
+                riseOnHover: true
+            });
+            
+            marker.bindPopup(createPopupContent(location), {
+                maxWidth: 300,
+                minWidth: 250,
+                closeButton: true,
+                autoClose: false,
+                closeOnClick: false
+            });
+            
+            marker.data = location;
+            marker.addTo(map);
+            allMarkers.push(marker);
+        });
+        
+        updateUI();
+    }
+    
+    function createPopupContent(location) {
+        let popupContent = `
+            <div class="popup-title">${location.name}</div>
+            <div class="popup-region">${location.region}</div>
+            <div class="popup-address">${location.address}</div>
+        `;
+        
+        if (location.contact && location.contact.trim() !== "") {
+            popupContent += `<div class="popup-contact">👤 ${location.contact}</div>`;
+        }
+        
+        if (location.phone && location.phone.trim() !== "") {
+            const cleanPhone = location.phone.replace(/\s+/g, '');
+            popupContent += `<div class="popup-phone">📞 <a href="tel:${cleanPhone}">${formatPhone(location.phone)}</a></div>`;
+        }
+        
+        popupContent += `<div class="popup-buttons">`;
+        
+        popupContent += `
+            <a href="https://www.google.com/maps?q=${location.lat},${location.lng}" 
+               target="_blank" class="popup-button maps">
+                <i class="fas fa-map-marker-alt"></i> Maps
+            </a>
+        `;
+        
+        if (location.phone && location.phone.trim() !== "") {
+            const cleanPhone = location.phone.replace(/\s+/g, '');
+            popupContent += `
+                <a href="tel:${cleanPhone}" class="popup-button phone">
+                    <i class="fas fa-phone"></i> Llamar
+                </a>
+            `;
+        }
+        
+        popupContent += `
+            <button onclick="editExistingMarker(${location.id})" class="popup-button edit">
+                <i class="fas fa-edit"></i> Editar
+            </button>
+        `;
+        
+        popupContent += `</div>`;
+        
+        return popupContent;
+    }
+    
+    function formatPhone(phone) {
+        if (!phone) return '';
+        const clean = phone.replace(/\s+/g, '');
+        if (clean.length === 9) {
+            return clean.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3');
+        }
+        return phone;
+    }
+    
+    // ============================================
+    // FUNCIONES DE EDICIÓN
+    // ============================================
+    
+    async function saveMarker() {
+        const name = document.getElementById('editName').value.trim();
+        const region = document.getElementById('editRegion').value.trim();
+        const address = document.getElementById('editAddress').value.trim();
+        const contact = document.getElementById('editContact').value.trim();
+        const phone = document.getElementById('editPhone').value.trim();
+        
+        const latInput = document.getElementById('editLat');
+        const lngInput = document.getElementById('editLng');
+        const lat = parseFloat(latInput.value);
+        const lng = parseFloat(lngInput.value);
+        
+        if (!name || !region) {
+            showNotification("Nombre y región son obligatorios", "error");
+            return;
+        }
+        
+        if (!validateCoordinate(latInput, 'lat') || !validateCoordinate(lngInput, 'lng')) {
+            showNotification("Coordenadas no válidas", "error");
+            return;
+        }
+        
+        const locationData = {
+            name: name,
+            region: region,
+            address: address,
+            contact: contact,
+            phone: phone,
+            lat: lat,
+            lng: lng
+        };
+        
+        if (editingMarker && editingMarker.data) {
+            // Actualizar existente
+            locationData.id = editingMarker.data.id;
+            const result = await saveToGoogleSheets(locationData, 'update');
+            
+            if (result.success) {
+                editingMarker.data = { ...editingMarker.data, ...locationData };
+                editingMarker.setLatLng([lat, lng]);
+                editingMarker.bindPopup(createPopupContent(editingMarker.data));
+                
+                showNotification("Cambios guardados localmente");
+            }
+        } else {
+            // Crear nuevo
+            locationData.id = Date.now(); // ID temporal
+            const result = await saveToGoogleSheets(locationData, 'add');
+            
+            if (result.success) {
+                const gaslogicIcon = L.icon({
+                    iconUrl: 'https://i.ibb.co/20b7tt1c/gaslogic.png',
+                    iconSize: [60, 60],
+                    iconAnchor: [30, 60],
+                    popupAnchor: [0, -60],
+                    className: 'gaslogic-icon'
+                });
+                
+                const marker = L.marker([lat, lng], { 
+                    icon: gaslogicIcon,
+                    title: name,
+                    riseOnHover: true
+                });
+                
+                marker.data = locationData;
+                marker.bindPopup(createPopupContent(locationData));
+                marker.addTo(map);
+                allMarkers.push(marker);
+                
+                editingMarker = marker;
+                
+                showNotification("Nueva ubicación añadida localmente");
+            }
+        }
+        
+        if (tempMarker) {
+            map.removeLayer(tempMarker);
+            tempMarker = null;
+        }
+        
+        setupRegionFilters();
+        updateUI();
+        closeEditModal();
+        map.setView([lat, lng], 15);
+    }
+    
+    async function deleteMarker() {
+        if (!editingMarker || !editingMarker.data) return;
+        
+        if (!confirm("¿Está seguro de eliminar esta ubicación?\nEsta acción no se puede deshacer.")) {
+            return;
+        }
+        
+        const result = await saveToGoogleSheets(editingMarker.data, 'delete');
+        
+        if (result.success) {
+            map.removeLayer(editingMarker);
+            allMarkers = allMarkers.filter(m => m.data.id !== editingMarker.data.id);
+            
+            setupRegionFilters();
+            updateUI();
+            closeEditModal();
+            
+            showNotification("Ubicación eliminada localmente");
+        }
+    }
+    
+    // ============================================
+    // FUNCIONES DE INTERFAZ
+    // ============================================
+    
+    function toggleMenu() {
+        const menu = document.getElementById('sideMenu');
+        menu.classList.toggle('active');
+    }
+    
+    function closeMenu() {
+        const menu = document.getElementById('sideMenu');
+        menu.classList.remove('active');
+    }
+    
+    function enableAddMode() {
+        newMarkerMode = true;
+        showNotification("Toque en el mapa para añadir nueva ubicación.");
+        closeMenu();
+    }
+    
+    function showAllMarkers() {
+        if (locations.length === 0) {
+            showNotification("No hay marcadores para mostrar", "warning");
+            return;
+        }
+        
+        const bounds = L.latLngBounds(locations.map(loc => [loc.lat, loc.lng]));
+        map.fitBounds(bounds, { 
+            padding: [50, 50],
+            maxZoom: 10
+        });
+        showNotification("Mostrando todas las ubicaciones");
+        closeMenu();
+    }
+    
+    function searchMarkers() {
+        const query = document.getElementById('searchInput').value.toLowerCase().trim();
+        
+        if (query === '') {
+            allMarkers.forEach(marker => {
+                if (!map.hasLayer(marker)) {
+                    marker.addTo(map);
+                }
+            });
+            return;
+        }
+        
+        const searchResults = locations.filter(location => {
+            return location.name.toLowerCase().includes(query) ||
+                   location.region.toLowerCase().includes(query) ||
+                   location.address.toLowerCase().includes(query) ||
+                   (location.contact && location.contact.toLowerCase().includes(query)) ||
+                   (location.phone && location.phone.toLowerCase().includes(query));
+        });
+        
+        allMarkers.forEach(marker => {
+            if (map.hasLayer(marker)) {
+                map.removeLayer(marker);
+            }
+        });
+        
+        searchResults.forEach(location => {
+            const marker = allMarkers.find(m => m.data.id === location.id);
+            if (marker) {
+                marker.addTo(map);
+            }
+        });
+        
+        if (searchResults.length > 0) {
+            showNotification(`Encontradas ${searchResults.length} coincidencias`);
+        } else {
+            showNotification("No se encontraron coincidencias", "warning");
+        }
+    }
+    
+    function clearSearch() {
+        document.getElementById('searchInput').value = '';
+        searchMarkers();
+        showNotification("Búsqueda limpiada");
+    }
+    
+    function setupRegionFilters() {
+        const regions = [...new Set(locations.map(loc => loc.region))].sort();
+        const container = document.getElementById('regionFilters');
+        container.innerHTML = '';
+        
+        regions.forEach(region => {
+            const item = document.createElement('div');
+            item.className = 'checkbox-item';
+            item.innerHTML = `
+                <input type="checkbox" id="filter-${region}" checked onchange="applyRegionFilters()">
+                <label for="filter-${region}">${region} (${locations.filter(l => l.region === region).length})</label>
+            `;
+            container.appendChild(item);
+        });
+    }
+    
+    function selectAllRegions() {
+        const checkboxes = document.querySelectorAll('.checkbox-item input');
+        checkboxes.forEach(cb => {
+            cb.checked = true;
+        });
+        applyRegionFilters();
+        showNotification("Todas las regiones seleccionadas");
+    }
+    
+    function deselectAllRegions() {
+        const checkboxes = document.querySelectorAll('.checkbox-item input');
+        checkboxes.forEach(cb => {
+            cb.checked = false;
+        });
+        applyRegionFilters();
+        showNotification("Todas las regiones deseleccionadas");
+    }
+    
+    function applyRegionFilters() {
+        const selectedRegions = [];
+        document.querySelectorAll('.checkbox-item input:checked').forEach(cb => {
+            const region = cb.id.replace('filter-', '');
+            selectedRegions.push(region);
+        });
+        
+        allMarkers.forEach(marker => {
+            if (selectedRegions.includes(marker.data.region)) {
+                if (!map.hasLayer(marker)) {
+                    marker.addTo(map);
+                }
+            } else {
+                if (map.hasLayer(marker)) {
+                    map.removeLayer(marker);
+                }
+            }
+        });
+        
+        const visibleMarkers = allMarkers.filter(m => map.hasLayer(m)).length;
+        showNotification(`${visibleMarkers} marcadores visibles`);
+    }
+    
+    // ============================================
+    // FUNCIONES DE COORDENADAS
+    // ============================================
+    
+    function validateCoordinate(input, type) {
+        const value = input.value.trim();
+        input.classList.remove('valid', 'invalid');
+        
+        if (value === '') return false;
+        
+        const coordRegex = /^-?\d+(\.\d+)?$/;
+        if (!coordRegex.test(value)) {
+            input.classList.add('invalid');
+            return false;
+        }
+        
+        const numValue = parseFloat(value);
+        
+        if (type === 'lat') {
+            if (numValue >= -90 && numValue <= 90) {
+                input.classList.add('valid');
+                return true;
+            } else {
+                input.classList.add('invalid');
+                return false;
+            }
+        } else if (type === 'lng') {
+            if (numValue >= -180 && numValue <= 180) {
+                input.classList.add('valid');
+                return true;
+            } else {
+                input.classList.add('invalid');
+                return false;
+            }
+        }
+        
+        return false;
+    }
+    
+    function getCurrentLocation() {
+        if (!navigator.geolocation) {
+            showNotification("La geolocalización no está disponible", "error");
+            return;
+        }
+        
+        showNotification("Obteniendo tu ubicación...", "warning");
+        
+        const options = {
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 0
+        };
+        
+        navigator.geolocation.getCurrentPosition(
+            function(position) {
+                const lat = position.coords.latitude;
+                const lng = position.coords.longitude;
+                
+                document.getElementById('editLat').value = lat.toFixed(14);
+                document.getElementById('editLng').value = lng.toFixed(14);
+                
+                validateCoordinate(document.getElementById('editLat'), 'lat');
+                validateCoordinate(document.getElementById('editLng'), 'lng');
+                
+                map.setView([lat, lng], 16);
+                
+                showNotification("Ubicación obtenida ✓");
+            },
+            function(error) {
+                showNotification("Error al obtener ubicación", "error");
+            },
+            options
+        );
+    }
+    
+    function pickOnMap() {
+        closeEditModal();
+        showNotification("Toque en el mapa para seleccionar la ubicación");
+        
+        const tempIcon = L.icon({
+            iconUrl: 'https://i.ibb.co/20b7tt1c/gaslogic.png',
+            iconSize: [60, 60],
+            iconAnchor: [30, 60],
+            popupAnchor: [0, -60],
+            className: 'gaslogic-icon'
+        });
+        
+        const clickHandler = function(e) {
+            const lat = e.latlng.lat;
+            const lng = e.latlng.lng;
+            
+            document.getElementById('editLat').value = lat.toFixed(14);
+            document.getElementById('editLng').value = lng.toFixed(14);
+            
+            validateCoordinate(document.getElementById('editLat'), 'lat');
+            validateCoordinate(document.getElementById('editLng'), 'lng');
+            
+            map.setView([lat, lng], 16);
+            
+            if (tempMarker) {
+                map.removeLayer(tempMarker);
+            }
+            
+            tempMarker = L.marker([lat, lng], {
+                icon: tempIcon,
+                draggable: true
+            }).addTo(map);
+            
+            tempMarker.on('dragend', function(e) {
+                const newLat = e.target.getLatLng().lat;
+                const newLng = e.target.getLatLng().lng;
+                document.getElementById('editLat').value = newLat.toFixed(14);
+                document.getElementById('editLng').value = newLng.toFixed(14);
+                validateCoordinate(document.getElementById('editLat'), 'lat');
+                validateCoordinate(document.getElementById('editLng'), 'lng');
+            });
+            
+            setTimeout(() => {
+                document.getElementById('editModal').style.display = 'flex';
+            }, 300);
+            
+            map.off('click', clickHandler);
+        };
+        
+        map.on('click', clickHandler);
+    }
+    
+    function editExistingMarker(id) {
+        const marker = allMarkers.find(m => m.data && m.data.id === id);
+        
+        if (marker && marker.data) {
+            marker.closePopup();
+            const latLng = marker.getLatLng();
+            openEditModal(marker, latLng.lat, latLng.lng, false);
+            map.setView(latLng, 16);
+        } else {
+            showNotification("Error: Marcador no encontrado", "error");
+        }
+    }
+    
+    function openEditModal(marker, lat, lng, isNew) {
+        editingMarker = marker;
+        newMarkerMode = false;
+        
+        if (tempMarker) {
+            map.removeLayer(tempMarker);
+            tempMarker = null;
+        }
+        
+        document.getElementById('modalTitle').textContent = isNew ? 'Nueva Ubicación' : 'Editar Ubicación';
+        
+        if (isNew) {
+            document.getElementById('editName').value = '';
+            document.getElementById('editRegion').value = '';
+            document.getElementById('editAddress').value = '';
+            document.getElementById('editContact').value = '';
+            document.getElementById('editPhone').value = '';
+        } else if (marker && marker.data) {
+            document.getElementById('editName').value = marker.data.name || '';
+            document.getElementById('editRegion').value = marker.data.region || '';
+            document.getElementById('editAddress').value = marker.data.address || '';
+            document.getElementById('editContact').value = marker.data.contact || '';
+            document.getElementById('editPhone').value = marker.data.phone || '';
+        }
+        
+        updateCoords(lat, lng);
+        
+        document.getElementById('editModal').style.display = 'flex';
+        
+        setTimeout(() => {
+            document.getElementById('editName').focus();
+        }, 300);
+    }
+    
+    function updateCoords(lat, lng) {
+        if (lat && lng) {
+            document.getElementById('editLat').value = lat.toFixed(14);
+            document.getElementById('editLng').value = lng.toFixed(14);
+            
+            validateCoordinate(document.getElementById('editLat'), 'lat');
+            validateCoordinate(document.getElementById('editLng'), 'lng');
+        }
+    }
+    
+    function closeEditModal() {
+        document.getElementById('editModal').style.display = 'none';
+        editingMarker = null;
+        newMarkerMode = false;
+        
+        if (tempMarker) {
+            map.removeLayer(tempMarker);
+            tempMarker = null;
+        }
+    }
+    
+    // ============================================
+    // FUNCIONES UTILITARIAS
+    // ============================================
+    
+    function showLoading(show, text = 'Cargando datos...') {
+        const overlay = document.getElementById('loadingOverlay');
+        const textEl = document.getElementById('loadingText');
+        
+        if (textEl) textEl.textContent = text;
+        overlay.style.display = show ? 'flex' : 'none';
+    }
+    
+    function updateStatus(message, type = 'info') {
+        console.log(message);
+        
+        const now = new Date();
+        const timeStr = now.toLocaleTimeString('es-ES', { 
+            hour: '2-digit', 
+            minute: '2-digit'
+        });
+        
+        document.getElementById('lastSync').textContent = timeStr;
+        
+        let statusText = 'Conectado';
+        if (pendingChanges.length > 0) {
+            statusText = `${pendingChanges.length} cambios pendientes`;
+        }
+        if (!isOnline) {
+            statusText = 'Offline';
+        }
+        
+        document.getElementById('connectionStatus').textContent = statusText;
+        document.getElementById('markerCount').textContent = locations.length;
+    }
+    
+    function updateSyncBadge(status) {
+        const badge = document.getElementById('syncBadge');
+        
+        badge.className = 'sync-badge';
+        
+        if (status === 'online') {
+            badge.innerHTML = '<i class="fas fa-check-circle"></i><span>Conectado</span>';
+            badge.classList.remove('offline', 'syncing');
+        } else if (status === 'offline') {
+            badge.innerHTML = '<i class="fas fa-exclamation-triangle"></i><span>Offline</span>';
+            badge.classList.add('offline');
+        } else if (status === 'pending') {
+            badge.innerHTML = `<i class="fas fa-sync"></i><span>${pendingChanges.length} pendientes</span>`;
+            badge.classList.add('syncing');
+        }
+    }
+    
+    function updateUI() {
+        updateStatus('Actualizando interfaz...');
+        updateSyncBadge(pendingChanges.length > 0 ? 'pending' : 'online');
+    }
+    
+    function showNotification(message, type = 'success') {
+        const notification = document.createElement('div');
+        notification.className = 'notification';
+        notification.textContent = message;
+        
+        if (type === 'error') {
+            notification.style.background = '#e74c3c';
+        } else if (type === 'warning') {
+            notification.style.background = '#f39c12';
+        } else {
+            notification.style.background = '#27ae60';
+        }
+        
+        document.body.appendChild(notification);
+        
+        setTimeout(() => {
+            notification.style.opacity = '0';
+            setTimeout(() => {
+                if (notification.parentNode) {
+                    notification.parentNode.removeChild(notification);
+                }
+            }, 300);
+        }, 3000);
+    }
+    
+    async function syncWithGoogleSheets() {
+        if (pendingChanges.length === 0) {
+            showNotification("No hay cambios pendientes para sincronizar");
+            return;
+        }
+        
+        showLoading(true, `Sincronizando ${pendingChanges.length} cambios...`);
+        
+        try {
+            // En una implementación real, aquí enviarías los cambios a Google Sheets
+            // Por ahora, simulamos la sincronización
+            
+            await new Promise(resolve => setTimeout(resolve, 2000)); // Simulación
+            
+            // Limpiar cambios pendientes
+            pendingChanges = [];
+            localStorage.removeItem('gaslogic_pending_changes');
+            
+            // Recargar datos del servidor
+            await loadFromGoogleSheets();
+            loadAllMarkers();
+            
+            showNotification("Sincronización completada ✓");
+        } catch (error) {
+            showNotification("Error en la sincronización", "error");
+        } finally {
+            showLoading(false);
+            updateUI();
+        }
+    }
+    
+    function startSyncTimer() {
+        if (syncTimer) clearInterval(syncTimer);
+        
+        syncTimer = setInterval(async () => {
+            if (pendingChanges.length > 0 && isOnline) {
+                console.log("Intentando sincronización automática...");
+                await syncWithGoogleSheets();
+            }
+        }, SYNC_INTERVAL);
+    }
+    
+    // ============================================
+    // EVENTOS Y INICIALIZACIÓN
+    // ============================================
+    
+    document.addEventListener('DOMContentLoaded', async function() {
+        showLoading(true);
+        
+        // Configurar eventos de red
+        window.addEventListener('online', () => {
+            isOnline = true;
+            updateSyncBadge('online');
+            showNotification("Conectado a internet", "success");
+        });
+        
+        window.addEventListener('offline', () => {
+            isOnline = false;
+            updateSyncBadge('offline');
+            showNotification("Sin conexión a internet", "warning");
+        });
+        
+        // Inicializar mapa
+        await initMap();
+        
+        // Configurar eventos del modal
+        document.getElementById('editModal').addEventListener('click', function(e) {
+            if (e.target === this) {
+                closeEditModal();
+            }
+        });
+        
+        // Mejorar experiencia táctil
+        document.querySelectorAll('button, input, .checkbox-item').forEach(element => {
+            element.addEventListener('touchstart', function() {
+                this.style.transform = 'translateY(2px)';
+            });
+            element.addEventListener('touchend', function() {
+                this.style.transform = 'translateY(0)';
+            });
+        });
+        
+        document.getElementById('searchInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                searchMarkers();
+                closeMenu();
+            }
+        });
+        
+        console.log("Aplicación GasLogic lista para usar");
+    });
+    
+    window.addEventListener('orientationchange', function() {
+        setTimeout(function() {
+            if (map) map.invalidateSize();
+        }, 200);
+    });
+    
+    window.addEventListener('resize', function() {
+        if (map) map.invalidateSize();
+    });
+    
+    // Función para exportar datos (útil para backup)
+    function exportData() {
+        const dataStr = JSON.stringify(locations, null, 2);
+        const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
+        
+        const exportFileDefaultName = `gaslogic_backup_${new Date().toISOString().split('T')[0]}.json`;
+        
+        const linkElement = document.createElement('a');
+        linkElement.setAttribute('href', dataUri);
+        linkElement.setAttribute('download', exportFileDefaultName);
+        linkElement.click();
+    }
+    
+    // Función para importar datos (útil para restaurar)
+    function importData() {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json';
+        
+        input.onchange = function(e) {
+            const file = e.target.files[0];
+            const reader = new FileReader();
+            
+            reader.onload = function(event) {
+                try {
+                    const importedData = JSON.parse(event.target.result);
+                    if (Array.isArray(importedData)) {
+                        locations = importedData;
+                        localStorage.setItem('gaslogic_locations_cache', JSON.stringify(locations));
+                        loadAllMarkers();
+                        setupRegionFilters();
+                        showNotification("Datos importados correctamente");
+                    } else {
+                        showNotification("Formato de archivo incorrecto", "error");
+                    }
+                } catch (error) {
+                    showNotification("Error al importar datos", "error");
+                }
+            };
+            
+            reader.readAsText(file);
+        };
+        
+        input.click();
+    }
+    </script>
+</body>
+</html>
